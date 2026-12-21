@@ -45,6 +45,27 @@ public class BankAccount {
         }
     }
 
+    public void saque(double valor) {
+        if (valor <= 0) {
+            System.out.println("O valor do saque deve ser maior que zero.");
+            return;
+        }
+
+        double novoSaldo = saldo - valor;
+
+        if (novoSaldo >= -chequeEspecial) {
+            saldo = novoSaldo;
+            System.out.printf("Saque de R$ %.2f realizado.%n", valor);
+            System.out.printf("Saldo atual: R$ %.2f%n", saldo);
+
+            if (saldo < 0) {
+                System.out.printf("Cheque especial utilizado: R$ %.2f%n", Math.abs(saldo));
+            }
+        } else {
+            System.out.println("Saldo e limite do cheque especial insuficientes.");
+        }
+    }
+
     public double getSaldo() {
         return saldo;
     }
