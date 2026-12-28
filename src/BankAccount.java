@@ -1,137 +1,134 @@
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Locale;
+
 public class BankAccount {
 
-    private double saldo;
-    private double chequeEspecial;
-    private double taxaPendente;
+    private static final Locale BRASIL = Locale.forLanguageTag("pt-BR");
+    private static final BigDecimal ZERO = new BigDecimal("0.00");
+    private static final BigDecimal FAIXA_INICIAL = new BigDecimal("500.00");
+    private static final BigDecimal LIMITE_FIXO = new BigDecimal("50.00");
+    private static final BigDecimal PERCENTUAL_LIMITE = new BigDecimal("0.50");
+    private static final BigDecimal PERCENTUAL_TAXA = new BigDecimal("0.20");
 
-    public BankAccount(double depositoInicial) {
-        if (depositoInicial < 0) {
-            throw new IllegalArgumentException(
-                    "O depósito inicial não pode ser negativo."
-            );
-        }
+    private BigDecimal saldo;
+    private final BigDecimal chequeEspecial;
+    private BigDecimal taxaAcumulada = ZERO;
 
-        this.saldo = depositoInicial;
+    public BankAccount(BigDecimal depositoInicial) {
+        saldo = validarValor(depositoInicial, true);
 
-        if (depositoInicial <= 500) {
-            this.chequeEspecial = 50;
+        if (saldo.compareTo(FAIXA_INICIAL) <= 0) {
+            chequeEspecial = LIMITE_FIXO;
         } else {
-            this.chequeEspecial = depositoInicial / 2;
+            chequeEspecial = saldo.multiply(PERCENTUAL_LIMITE)
+                    .setScale(2, RoundingMode.HALF_UP);
         }
     }
 
-    public void deposito(double valor) {
-        if (valor <= 0) {
-            System.out.println("O valor do depósito deve ser maior que zero.");
+    private static BigDecimal validarValor(BigDecimal valor, boolean permiteZero) {
+        if (valor == null || valor.scale() > 2) {
+            throw new IllegalArgumentException("Informe um valor com até duas casas decimais.");
+        }
+        if (valor.signum() < 0 || (!permiteZero && valor.signum() == 0)) {
+            throw new IllegalArgumentException(permiteZero
+                    ? "O depósito inicial não pode ser negativo."
+                    : "O valor da operação deve ser maior que zero.");
+        }
+        return valor.setScale(2, RoundingMode.UNNECESSARY);
+    }
+
+    public void deposito(BigDecimal valor) {
+        saldo = saldo.add(validarValor(valor, false));
+        cobrarTaxaSePossivel();
+
+        System.out.printf(BRASIL, "Saldo atualizado: R$ %.2f%n", saldo);
+        System.out.printf(BRASIL, "Limite do cheque especial: R$ %.2f%n", chequeEspecial);
+    }
+
+    private void cobrarTaxaSePossivel() {
+        BigDecimal taxaPendente = getTaxaPendente();
+        if (taxaPendente.signum() == 0) {
             return;
         }
 
-        saldo += valor;
-        cobrarTaxaSePossivel();
+        // O limite de crédito não financia o pagamento da própria taxa.
+        if (saldo.compareTo(taxaPendente) < 0) {
+            System.out.printf(BRASIL, "Taxa pendente: R$ %.2f%n", taxaPendente);
+            return;
+        }
 
-        System.out.printf("Saldo atualizado: R$ %.2f%n", saldo);
-        System.out.printf("Limite do cheque especial: R$ %.2f%n", chequeEspecial);
+        saldo = saldo.subtract(taxaPendente);
+        System.out.printf(BRASIL, "Taxa de R$ %.2f cobrada.%n", taxaPendente);
+        taxaAcumulada = ZERO;
     }
 
     public void consulta(int escolha) {
         switch (escolha) {
             case 1:
-                System.out.printf("Saldo atual: R$ %.2f%n", saldo);
+                System.out.printf(BRASIL, "Saldo atual: R$ %.2f%n", saldo);
                 break;
-
             case 2:
-                System.out.printf("Limite do cheque especial: R$ %.2f%n",
-                        chequeEspecial);
+                System.out.printf(BRASIL, "Limite do cheque especial: R$ %.2f%n", chequeEspecial);
+                System.out.printf(BRASIL, "Cheque especial disponível: R$ %.2f%n",
+                        getChequeEspecialDisponivel());
                 break;
-
             default:
-                System.out.println("Opção inválida.");
+                throw new IllegalArgumentException("Opção de consulta inválida.");
         }
     }
 
-    public void saque(double valor) {
-        if (valor <= 0) {
-            System.out.println("O valor do saque deve ser maior que zero.");
-            return;
-        }
-
-        realizarPagamento(valor, "Saque");
+    public void saque(BigDecimal valor) {
+        debitar(valor, "Saque de R$ %.2f realizado com sucesso.%n");
     }
 
-    public void pagarBoleto(double valor) {
-        if (valor <= 0) {
-            System.out.println("O valor do boleto deve ser maior que zero.");
-            return;
-        }
-
-        realizarPagamento(valor, "Boleto");
+    public void pagarBoleto(BigDecimal valor) {
+        debitar(valor, "Boleto de R$ %.2f pago com sucesso.%n");
     }
 
-    private void realizarPagamento(double valor, String tipo) {
-        double saldoAnterior = saldo;
-        double novoSaldo = saldo - valor;
+    private void debitar(BigDecimal valor, String mensagem) {
+        BigDecimal debito = validarValor(valor, false);
+        BigDecimal novoSaldo = saldo.subtract(debito);
 
-        if (novoSaldo < -chequeEspecial) {
-            System.out.println("Saldo e limite do cheque especial insuficientes.");
-            return;
+        if (novoSaldo.compareTo(chequeEspecial.negate()) < 0) {
+            throw new IllegalArgumentException("Saldo e limite do cheque especial insuficientes.");
         }
 
+        // Apenas a parcela que aumenta a dívida gera uma nova taxa.
+        BigDecimal usoAnterior = saldo.negate().max(ZERO);
+        BigDecimal usoAtual = novoSaldo.negate().max(ZERO);
+        BigDecimal novoUso = usoAtual.subtract(usoAnterior);
+        // Guarde as frações de centavo até a cobrança, mesmo em saques pequenos.
         saldo = novoSaldo;
+        taxaAcumulada = taxaAcumulada.add(novoUso.multiply(PERCENTUAL_TAXA));
 
-        // Calcula a taxa sobre o novo valor usado do cheque especial.
-        double usoAnterior = Math.max(0, -saldoAnterior);
-        double usoAtual = Math.max(0, -saldo);
-        double novoUso = usoAtual - usoAnterior;
-
-        if (novoUso > 0) {
-            taxaPendente += novoUso * 0.20;
-        }
-
-        System.out.printf("%s de R$ %.2f realizado com sucesso.%n", tipo, valor);
-        System.out.printf("Saldo atual: R$ %.2f%n", saldo);
-
+        System.out.printf(BRASIL, mensagem, debito);
+        System.out.printf(BRASIL, "Saldo atual: R$ %.2f%n", saldo);
         if (estaUsandoChequeEspecial()) {
-            System.out.printf("Cheque especial utilizado: R$ %.2f%n",
-                    Math.abs(saldo));
+            System.out.printf(BRASIL, "Cheque especial utilizado: R$ %.2f%n", usoAtual);
         }
-
-        if (taxaPendente > 0) {
-            System.out.printf("Taxa pendente: R$ %.2f%n", taxaPendente);
-        }
-    }
-
-    private void cobrarTaxaSePossivel() {
-        if (taxaPendente == 0) {
-            return;
-        }
-
-        double saldoDepoisDaTaxa = saldo - taxaPendente;
-
-        if (saldoDepoisDaTaxa >= -chequeEspecial) {
-            System.out.printf("Taxa de R$ %.2f cobrada.%n", taxaPendente);
-            saldo = saldoDepoisDaTaxa;
-            taxaPendente = 0;
-        } else {
-            System.out.println(
-                    "A taxa ainda não foi cobrada: não há saldo suficiente "
-                            + "sem ultrapassar o limite do cheque especial."
-            );
+        if (getTaxaPendente().signum() > 0) {
+            System.out.printf(BRASIL, "Taxa pendente: R$ %.2f%n", getTaxaPendente());
         }
     }
 
     public boolean estaUsandoChequeEspecial() {
-        return saldo < 0;
+        return saldo.signum() < 0;
     }
 
-    public double getSaldo() {
+    public BigDecimal getSaldo() {
         return saldo;
     }
 
-    public double getChequeEspecial() {
+    public BigDecimal getChequeEspecial() {
         return chequeEspecial;
     }
 
-    public double getTaxaPendente() {
-        return taxaPendente;
+    public BigDecimal getChequeEspecialDisponivel() {
+        return chequeEspecial.add(saldo.min(ZERO));
+    }
+
+    public BigDecimal getTaxaPendente() {
+        return taxaAcumulada.setScale(2, RoundingMode.HALF_UP);
     }
 }
